@@ -3,3 +3,10 @@ root: ./
 structure:
   readme: README.md
   summary: SUMMARY.md
+
+redirects:
+  trouble-shooting/undefined: troubleshooting/keep-logs-across-deploys.md
+  trouble-shooting/possibly-consider-using-a-shorter-maxlifetime-value: troubleshooting/hikaricp-shorter-maxlifetime.md
+  trouble-shooting/script-permisson-with-git: troubleshooting/git-script-permission.md
+  tip/postgresql-partial-index-for-soft-delete: tips/postgresql-partial-index-soft-delete.md
+  tip/how-to-kill-process-from-port: tips/kill-process-by-port.md
