@@ -1,55 +1,28 @@
-# PostgreSQL Partial Index로 soft delete 구현
+# soft delete에서 활성 행만 유일하게 유지하기
 
-## 내용
----
-### 1. Partial Index란?
+삭제한 행을 지우지 않고 `deleted_at`만 채우는 테이블에서는 이메일에 일반 유일 인덱스를 걸기 어렵다. 탈퇴한 사용자의 이메일이 남아 있어 같은 이메일로 다시 가입할 수 없기 때문이다.
 
-- Partial Index는 테이블의 특정 조건을 만족하는 행에만 적용되는 인덱스
-- WHERE 절을 사용하여 인덱스에 포함될 행을 지정합니다.
-
-### 2. Partial Index 사용하기
+PostgreSQL의 부분 인덱스(partial index)를 쓰면 조건에 맞는 행만 인덱스에 넣을 수 있다.
 
 ```sql
--- 활성 사용자 간에만 이메일 중복 방지
-CREATE UNIQUE INDEX idx_unique_active_email ON users(email)
+CREATE UNIQUE INDEX idx_unique_active_email ON users (email)
 WHERE deleted_at IS NULL;
 ```
 
-- 삭제된 사용자의 이메일은 재사용 가능
-- 활성 사용자 간에는 이메일 중복 방지
+- 활성 사용자끼리는 이메일이 겹칠 수 없다.
+- 삭제된 사용자의 이메일은 다시 쓸 수 있다.
+- 삭제된 행은 인덱스에 들어가지 않아 인덱스가 작아진다.
 
-### 3. 예시
-#### 주문 관리 시스템
+## 주의할 점
 
-```sql
-CREATE TABLE orders (
-    id SERIAL PRIMARY KEY,
-    customer_id INTEGER NOT NULL,
-    total_amount DECIMAL(10, 2) NOT NULL,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    canceled_at TIMESTAMP NULL
-);
+- **조회:** 이 인덱스를 쓰려면 쿼리의 `WHERE`에도 `deleted_at IS NULL`이 있어야 한다. 있어도 PostgreSQL이 다른 방법을 고를 수 있으니 `EXPLAIN`으로 확인한다. 중복 방지는 쿼리와 관계없이 항상 적용된다.
+- **삭제 취소:** 같은 이메일로 다시 가입한 사용자가 있으면, 예전 행의 `deleted_at`을 `NULL`로 되돌릴 때 중복 오류가 난다.
+- **upsert:** `ON CONFLICT`에도 인덱스의 조건을 적어야 한다. `ON CONFLICT (email) WHERE deleted_at IS NULL`
+- **Hibernate:** 조건을 빠뜨리지 않으려면 엔티티에 `@SQLRestriction("deleted_at IS NULL")`을 붙이는 방법이 있다. 예전에 쓰던 `@Where`는 Hibernate 6.3부터 사용을 권하지 않는다.
 
--- 취소되지 않은 주문에 대한 인덱스
-CREATE INDEX idx_active_orders ON orders(customer_id, created_at)
-WHERE canceled_at IS NULL;
-```
+공식 문서로 확인한 내용이며 PostgreSQL에서 직접 돌려 보지는 않았다.
 
-### 4. 주의사항
+## 참고
 
-- 쿼리에 반드시 `deleted_at IS NULL` 조건 포함되어야 생성된 인덱스 활용됨
-- ORM 사용 시 글로벌 스코프(`@Where...`)를 설정하여 자동으로 적용되는 방법도 적용 고려해보면 좋을듯.
-	- 즉 누락될 수 있는 부분을 방지하는 목적
-
-### 5. 요약
-
-- Partial Index는 Soft Delete 패턴의 성능 문제를 효과적으로 해결
-- 인덱스 크기 감소와 검색 성능 향상 동시에 가능
-	- 필요한 데이터만 인덱스에 포함하므로..
-- 유니크 제약조건과 함께 사용하면 삭제된 데이터의 값 재사용 가능
-
-## 참고 
----
-- [PostgreSQL 공식 문서: Partial Indexes](https://www.postgresql.org/docs/current/indexes-partial.html)
-- [PostgreSQL Index Types](https://www.postgresql.org/docs/current/indexes-types.html)
-- [Soft Delete Pattern in PostgreSQL](https://www.cybertec-postgresql.com/en/implementing-soft-delete-in-postgresql/)
+- [PostgreSQL: Partial Indexes](https://www.postgresql.org/docs/current/indexes-partial.html)
+- [PostgreSQL: INSERT의 ON CONFLICT](https://www.postgresql.org/docs/current/sql-insert.html#SQL-ON-CONFLICT)

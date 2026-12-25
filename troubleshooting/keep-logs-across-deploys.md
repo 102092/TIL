@@ -1,24 +1,49 @@
+# 배포할 때 이전 프로세스의 로그가 사라지지 않게 하기
+
 ## 문제
----
-- 한번에 한개만 동작하던 프로세스(Tomcat), 여러 개의 프로세스가 동작할 수 있도록 변경.
-- 그런데 관리되던 로그파일도 하나
 
->   배포 스크립트 예시
-  ```bash
-  ...
-  
-  cp /hello-spring/spring.log /logs/spring-$(date +$s).log
-  nohup java -jar /hello-spring/target/hello-spring.jar 2> spring.log 1> dev/null &
-  ```
+한 번에 하나만 실행하던 Tomcat 프로세스를 여러 개 실행할 수 있게 바꿨다. 그런데 로그 파일은 그대로 하나였다.
 
-- 만약에 A 프로세스가 동작 중이다가, B가 배포된다고 할 때, `nohup` 이 후 발생한 A 로그를 못볼 수 있음.
+배포 스크립트는 이런 모양이었다. 로그를 복사해 두고 새 프로세스를 실행한다.
+
+```bash
+ts=$(date +%Y%m%d-%H%M%S)
+cp /hello-spring/spring.log "/logs/spring-$ts.log"
+nohup java -jar /hello-spring/target/hello-spring.jar > /hello-spring/spring.log 2>&1 &
+```
+
+A 프로세스가 실행 중일 때 B를 배포하면, 그 뒤에 A가 남기는 로그를 볼 수 없게 된다.
+
+## 원인
+
+- `cp`로 만든 사본에는 복사한 순간까지의 로그만 있다.
+- A는 복사한 뒤에도 원래 `spring.log`에 계속 쓴다.
+- B를 실행할 때 `>`가 같은 `spring.log`를 비운다. 그다음부터 A와 B가 한 파일에 쓰면서 서로의 로그를 덮어쓴다.
 
 ## 해결
-- `mv` 커맨드를 이용
-- `mv /hello-spring/spring.log /logs/spring-(date +s).log` 이런식으로 사용하면, A 프로세스에 `nohup` 을 통해 발생하던 로그가 지속적으로 쌓이는 듯.
-- 즉 파일 이름은 바뀌지만, `nohup`  을 통해 로그가 쌓이던 링크는 변화가 없는듯함.
+
+`cp`를 `mv`로 바꾼다.
+
+```bash
+ts=$(date +%Y%m%d-%H%M%S)
+mv /hello-spring/spring.log "/logs/spring-$ts.log"
+nohup java -jar /hello-spring/target/hello-spring.jar > /hello-spring/spring.log 2>&1 &
+```
+
+같은 파일시스템 안에서 `mv`는 파일 이름만 바꾼다. 실행 중인 A는 이름이 아니라 이미 열어 둔 파일에 쓰므로, A의 로그는 옮긴 파일에 이어서 쌓인다. B는 새로 만든 `spring.log`에 쓴다.
+
+프로세스 두 개가 로그를 10줄씩 쓰게 하고 중간에 파일을 옮겨 보면 차이가 보인다.
+
+| 방법 | 옮긴 파일에 남은 A의 로그 | 새 `spring.log` |
+|---|---|---|
+| `cp` | 5줄 | B의 10줄만 남음 |
+| `mv` | 10줄 | B의 10줄 |
+
+## 주의할 점
+
+`/logs`가 다른 파일시스템이면 `mv`는 복사한 뒤 원본을 지운다. 그러면 옮긴 뒤에 A가 쓰는 로그가 사라진다. `df /hello-spring /logs`에서 두 경로의 파일시스템이 같은지 먼저 확인한다.
 
 ## 참고
----
-- [linux - Run a java program in backend - Stack Overflow](https://stackoverflow.com/questions/9323690/run-a-java-program-in-backend)
-- [How to Move Files and Directories in Linux (mv Command) | Linuxize](https://linuxize.com/post/how-to-move-files-in-linux-with-mv-command/)
+
+- [Run a java program in backend - Stack Overflow](https://stackoverflow.com/questions/9323690/run-a-java-program-in-backend)
+- [How to Move Files and Directories in Linux - Linuxize](https://linuxize.com/post/how-to-move-files-in-linux-with-mv-command/)
