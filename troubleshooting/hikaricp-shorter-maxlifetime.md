@@ -12,7 +12,7 @@ HikariPool-1 - Failed to validate connection com.mysql.jdbc.JDBC4Connection (No 
 
 ## 원인
 
-DB의 `wait_timeout`보다 HikariCP의 `maxLifetime`이 길었다.
+DB의 `wait_timeout`보다 HikariCP의 `maxLifetime`이 길었다. 당시 두 값은 기록해 두지 않았다.
 
 - `wait_timeout`: MySQL이 아무 일도 하지 않는 커넥션을 끊기까지 기다리는 시간
 - `maxLifetime`: HikariCP가 커넥션 하나를 풀에 두는 최대 시간
@@ -25,41 +25,54 @@ DB의 `wait_timeout`보다 HikariCP의 `maxLifetime`이 길었다.
 SHOW GLOBAL VARIABLES LIKE 'wait_timeout';
 ```
 
+이미 맺은 커넥션의 값은 이와 다를 수 있다. 애플리케이션이 쓰는 커넥션에서 `SHOW SESSION VARIABLES LIKE 'wait_timeout'`도 확인한다.
+
 ## 경고가 나는 코드
 
 HikariCP 3.4.5의 `PoolBase.isConnectionAlive`에서 필요한 부분만 옮겼다.
 
 ```java
 try {
-   setNetworkTimeout(connection, validationTimeout);
-   if (isUseJdbc4Validation) {
-      return connection.isValid(validationSeconds);
+   try {
+      setNetworkTimeout(connection, validationTimeout);
+      // ...
+      if (isUseJdbc4Validation) {
+         return connection.isValid(validationSeconds);
+      }
+      // ...
    }
-   // ...
+   finally {
+      setNetworkTimeout(connection, networkTimeout);
+      // ...
+   }
+   return true;
 }
-finally {
-   setNetworkTimeout(connection, networkTimeout);
+catch (Exception e) {
    // ...
+   logger.warn("{} - Failed to validate connection {} ({}). Possibly consider using a shorter maxLifetime value.",
+               poolName, connection, e.getMessage());
+   return false;
 }
 ```
 
-처음에는 첫 번째 `setNetworkTimeout`이나 `createStatement`에서 예외가 났다고 짐작했다. HikariCP와 MySQL Connector/J 5.1.49의 소스를 따라가 보면 `finally`에서 났을 가능성이 크다.
+당시에는 첫 번째 `setNetworkTimeout`이나, 발췌에서 뺀 `createStatement`에서 예외가 났다고 짐작했다. 글을 고치면서 HikariCP와 MySQL Connector/J의 소스를 읽어 보니 `finally`에서 났을 가능성이 크다. 당시 드라이버 버전은 기록하지 않아 5.1.49를 기준으로 봤고, 실제 MySQL에서 재현하지는 않았다.
 
 1. `isValid()`가 MySQL에 ping을 보내고 실패한다.
 2. 드라이버는 커넥션을 닫고, 예외 없이 `false`를 돌려준다.
 3. `finally`의 `setNetworkTimeout`이 닫힌 커넥션을 쓰려다 `No operations allowed after connection closed.` 예외를 던진다.
+4. 바깥쪽 `catch`가 이 예외를 잡아 경고를 남긴다.
 
 ## 해결
 
 `maxLifetime`을 `wait_timeout`보다 5초 짧게 설정했다. 그러면 MySQL이 끊기 전에 풀이 먼저 커넥션을 바꾼다.
 
-HikariCP 문서는 `maxLifetime`을 DB나 네트워크 장비의 제한 시간보다 몇 초 짧게 두라고 권한다. 5초는 참고한 글의 값을 따랐다.
+HikariCP 문서는 `maxLifetime`을 DB나 네트워크 장비의 제한 시간보다 몇 초 짧게 두라고 권한다. 5초는 [참고한 글](https://pkgonan.github.io/2018/04/HikariCP-test-while-idle)의 값을 따랐다.
 
 ## 참고
 
 - [HikariCP 설정 문서](https://github.com/brettwooldridge/HikariCP#gear-configuration-knobs-baby)
 - [HikariCP 3.4.5 PoolBase.java](https://github.com/brettwooldridge/HikariCP/blob/HikariCP-3.4.5/src/main/java/com/zaxxer/hikari/pool/PoolBase.java)
 - [MySQL Connector/J 5.1.49 JDBC4Connection.java](https://github.com/mysql/mysql-connector-j/blob/5.1.49/src/com/mysql/jdbc/JDBC4Connection.java)
-- [MySQL 5.7 wait_timeout](https://dev.mysql.com/doc/refman/5.7/en/server-system-variables.html#sysvar_wait_timeout)
+- [MySQL wait_timeout](https://dev.mysql.com/doc/refman/8.0/en/server-system-variables.html#sysvar_wait_timeout)
 - [HikariCP는 test-while-idle과 같은 커넥션 갱신 기능이 없을까?](https://pkgonan.github.io/2018/04/HikariCP-test-while-idle)
 - [HikariCP Failed to Validate Connection Warning 이야기](https://jaehun2841.github.io/2020/01/08/2020-01-08-hikari-pool-validate-connection/)
