@@ -1,0 +1,5 @@
+---
+hidden: true
+---
+
+@AGENTS.md
